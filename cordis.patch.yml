@@ -1,0 +1,10 @@
+# dsh-chat-tree bundle patch: the host row for the ChatTreeService.
+#
+# Add this entry to a profile's composition to mount the plugin:
+#   - insert:
+#       - id: chat-tree
+#         name: 'dsh-chat-tree'
+# The row id is arbitrary; the loader entry name is the npm package.
+- insert:
+    - id: chat-tree
+      name: 'dsh-chat-tree'
