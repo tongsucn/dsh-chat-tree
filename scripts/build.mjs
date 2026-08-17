@@ -27,7 +27,14 @@ const clientOptions = {
   write: false,
   external: ['react', 'react/jsx-runtime', '@deepseek-ai/*'],
   banner: {
-    js: 'window.__ModuleLoader__.load({\n\tid: ' + JSON.stringify(MODULE_ID) + ',\n\tfactory: (require) => {\n',
+    js: [
+      'window.__ModuleLoader__.load({',
+      '	id: ' + JSON.stringify(MODULE_ID) + ',',
+      '	factory: (require) => {',
+      '		var module = { exports: {} };',
+      '		var exports = module.exports;',
+      '		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });',
+    ].join('\n'),
   },
   footer: {
     js: '\n\t\treturn module.exports;\n\t}\n});\n',

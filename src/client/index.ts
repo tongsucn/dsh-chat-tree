@@ -4,6 +4,13 @@
  * A Cordis plugin entry booted by the web shell. It mounts the chatTree
  * Remote contribution and registers the "Tree" view tab through the
  * conversation view ring (conversation.view slot).
+ *
+ * The namespace service `remote.chatTree` is created by `$mount` during this
+ * plugin's own apply, so it cannot be listed in the entry-level `inject`
+ * (that would deadlock the entry against itself). Instead we wait for the
+ * mount, then use `ctx.inject(['remote.chatTree'], ...)` — the namespace
+ * resolves on the injection fiber, and the ask closure captures the
+ * namespace instance directly (no per-call ctx resolution).
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client';
@@ -37,18 +44,24 @@ export function apply(ctx: ClientContext & Context): void {
     console.error('[chat-tree] remote mount failed:', error);
   });
 
-  slots.inject('conversation.view', () =>
-    slots.register({
-      name: 'conversation.view',
-      id: 'chat-tree',
-      order: 10,
-      label: () => 'Tree',
-      inject: () => ({
-        ask: async (request: ChatTreeAskRequest): Promise<RemoteResult<ChatTreeAskResult>> => {
-          await mount;
-          return remote.chatTree.ask(request);
-        },
-      }),
-    }, TreeView),
-  );
+  // Register the view only after the namespace exists, and resolve the
+  // namespace through an injection fiber so `remote.chatTree` is injectable.
+  void mount.then(() => {
+    ctx.inject(['remote.chatTree'], (injectCtx) => {
+      const chatTreeRemote = injectCtx.remote.chatTree;
+      slots.inject('conversation.view', () =>
+        slots.register({
+          name: 'conversation.view',
+          id: 'chat-tree',
+          order: 10,
+          label: () => 'Tree',
+          inject: () => ({
+            ask: async (request: ChatTreeAskRequest): Promise<RemoteResult<ChatTreeAskResult>> => {
+              return chatTreeRemote.ask(request);
+            },
+          }),
+        }, TreeView),
+      );
+    });
+  });
 }
