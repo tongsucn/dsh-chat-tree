@@ -1,90 +1,100 @@
 # dsh-chat-tree
 
-Tree-structured follow-up conversations for the DSH Web UI.
+**Tree-structured follow-up conversations for the DSH Web UI.**
 
-**Status: phases 0–4 core complete — awaiting real-browser verification.** Design doc:
-`docs/prototype-design.md` (internal working doc, Chinese).
+Turn any long AI answer into an explorable tree: select a span of an answer,
+right-click → **追问 (follow up)**, and ask a question anchored to that span.
+The conversation grows as a tree of question/answer nodes — every node can be
+collapsed to return to an ancestor. Underneath, the session stays a plain
+timeline the model understands perfectly: each follow-up injects a compact
+tree-description message into the model context, so the AI always sees the
+tree shape and can follow your chain of thought.
 
-## What it does (target)
+![demo flow: ask -> select -> right-click -> follow up -> branch](docs/demo.gif)
 
-- Select any span of an AI answer, right-click → "追问" ("follow up"), and ask
-  a question anchored to that span.
-- The conversation grows as a tree of question/answer nodes; every node can
-  be collapsed to return to an ancestor.
-- The underlying session stays a plain timeline: each follow-up injects a
-  compact tree-description message into the model context (via
-  `agent.inject`), so the model understands the tree shape and the user's
-  chain of thought.
-- The tree is never stored separately: it is folded from the session log, so
-  it survives refresh, restart, and fork.
+## How it works
 
-## What exists today
+The tree is never stored separately. Every mutation is a `user/message` log
+event whose structured source (`kind: 'chat-tree'`) carries the node id,
+parent id, and anchor — so the whole tree is **deterministically rebuilt from
+the session log**, surviving refresh, restart, and fork.
 
-- **Host face** (`src/index.ts`): `ChatTreeService` — the `chatTree.ask`
-  Remote endpoint. For each anchored follow-up it folds the session log,
-  allocates the branch id, resolves the parent node from the anchor, injects
-  the `<branch>` tree-description message (`agent.inject`), then queues the
-  question as a normal follow-up turn (`agent.followup`).
-- **Tree fold** (`src/host/fold.ts`): pure event→tree fold shared by the
-  service and the projection unit. Roots (unanchored questions, decision D2),
-  branches (anchored), question/answer correlation by turn.
-- **Model-facing texts** (`src/host/describe.ts`): session-start convention
-  message (deduped via the log), `<branch>` notices with a full tree dump,
-  question message with the quoted anchor (decision D3).
-- **chatTree projection** (`src/host/projection.ts`): session-projection
-  unit publishing the full tree to the browser via `useProjection('chatTree')`.
-- **Typert artifacts**: hand-written host manifest + client contribution with
-  zod codecs; verified against the loader and both registry faces.
-- **Client face**: mounts the Remote and registers a "Tree" view tab (v0
-  skeleton; the real tree renderer is phase 2).
+For each anchored follow-up, the host:
 
-## Tests (`npm test`)
+1. folds the session log into the current tree (id allocation, parent
+   resolution),
+2. calls `agent.inject()` with a `<branch>` description (the anchor quote
+   plus a full tree dump — the model always has the complete structure),
+3. calls `agent.followup()` with the question (the quote is included in the
+   message itself, so the model never depends on injection timing).
 
-- `scripts/test-fold.mjs` — fold unit tests (roots, branches, ids, seed,
-  foreign injections).
-- `scripts/test-ask.mjs` — ask() through the real gateway with stubbed
-  agents: inject-before-followup ordering, id allocation, parent resolution,
-  anchor-not-found / invalid-session rejection, seed dedup.
-- `scripts/test-projection.mjs` — chatTree unit folded by the REAL
-  session-projection registry over REAL detached sessions.
-- `scripts/smoke.mjs` — gateway dispatch smoke test.
+The browser renders the tree from a session projection
+(`useProjection('chatTree')`) — complete regardless of message-window paging.
 
-## Layout
+## Features
 
-- `src/index.ts` — host face: `ChatTreeService` (Typert Remote).
-- `src/typert.host.ts` — host Typert manifest.
-- `src/types/types.ts` — wire types + `chat-tree` MessageSourceMap entry.
-- `src/host/` — fold, describe (model-facing text), projection unit, schemas.
-- `src/client/` — browser face: plugin entry, Remote contribution, Tree view.
-- `scripts/build.mjs` — build (tsc + esbuild; `--watch` for HMR dev loop).
+- **Anchored follow-ups** — select any span of an answer, right-click, and ask
+  in a floating composer (Enter to send, Esc to cancel).
+- **Tree view tab** — roots and branches with branch lines, anchored-span
+  highlighting, per-node collapse, collapse/expand all.
+- **Model-aware structure** — a session-start convention message plus per-branch
+  descriptions with full tree dumps; the AI understands the tree and the user's
+  thinking chain.
+- **Durable by construction** — the tree folds from the session log; a
+  full-tree checkpoint message is re-injected at session start, so even
+  context compaction cannot destroy the structure.
+- **Timeline preserved** — the original Chat view stays intact; injected
+  messages render as tiny collapsed context rows.
+
+## Install
+
+```sh
+# from the profile directory (e.g. ~/.dsh/profiles/web)
+pnpm add -w link:/path/to/dsh-chat-tree
+
+# append to cordis.patch.yml:
+#   - insert:
+#       - id: chat-tree
+#         name: 'dsh-chat-tree'
+
+# restart dsh web
+```
+
+After the restart, a **Tree** tab appears in the session header.
 
 ## Develop
 
 ```sh
 npm install
-npm run build       # one-shot
-npm run watch       # tsc --watch + esbuild --watch (client-hmr hot reload)
-npm test
+npm run build       # tsc (host) + esbuild (browser bundle)
+npm run watch       # + HMR via dsh-client-hmr
+npm test            # unit + integration suites
 ```
 
-### Mount into a profile
+### Tests
 
-```sh
-cd ~/.dsh/profiles/web
-pnpm add -w link:/path/to/dsh-chat-tree
-# append to cordis.patch.yml:
-#   - insert:
-#       - id: chat-tree
-#         name: 'dsh-chat-tree'
-# restart dsh web — the "Tree" tab appears in the session header
-```
+| Suite | What it verifies |
+|---|---|
+| `scripts/test-fold.mjs` | Tree fold over synthetic session logs (roots, branches, ids, seed, checkpoint, foreign injections) |
+| `scripts/test-ask.mjs` | `chatTree.ask` through the real Typert gateway with stubbed agents (ordering, id allocation, anchor resolution, rejection paths, seed dedup) |
+| `scripts/test-projection.mjs` | The chatTree unit folded by the REAL session-projection registry over REAL sessions |
+| `scripts/smoke.mjs` | Gateway dispatch smoke test |
+| `scripts/e2e.mjs` | Real-browser end-to-end (puppeteer-core + system Chrome against a running `dsh --profile web`): create session, ask, select, right-click, follow up, verify the branch |
+
+## Architecture
+
+See [docs/architecture.md](docs/architecture.md) for the full design,
+including the **model-facing context protocol** (the exact text the AI
+receives) and the data model.
 
 ## Roadmap
 
-- Phase 2: read-only tree renderer (anchored spans, branch lines).
-- Phase 3: selection → context menu → floating composer → node creation.
-- Phase 4: polish (collapse UX, compaction re-injection, streaming).
-- Phase 5: open source release (English docs).
+- [x] Phase 0 — dual-face skeleton, Remote RPC verified
+- [x] Phase 1 — injection pipeline (fold, inject+followup, projection)
+- [x] Phase 2 — read-only tree view
+- [x] Phase 3 — anchored follow-up interaction
+- [x] Phase 4 — compaction survival (checkpoints) + real-browser e2e
+- [ ] Phase 5 — polish (streaming answer rendering, i18n, theming)
 
 ## License
 

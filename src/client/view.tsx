@@ -297,6 +297,7 @@ function NodeCard({
   children?: React.ReactNode;
 }): React.JSX.Element {
   const isCollapsed = collapsed.has(node.id);
+  const questionLoaded = contentText(nodes, node.questionSeq) !== null;
   const questionText = contentText(nodes, node.questionSeq) ?? node.question;
   const answerText = contentText(nodes, node.answerSeq);
   const isRoot = node.parentId === null;
@@ -332,7 +333,8 @@ function NodeCard({
       </div>
       {!isCollapsed ? (
         <div style={css.body}>
-          {node.anchor ? <blockquote style={css.quote}>“{node.anchor.text}”</blockquote> : null}
+          {/* The question message already quotes the anchor when its content is loaded. */}
+          {node.anchor && !questionLoaded ? <blockquote style={css.quote}>“{node.anchor.text}”</blockquote> : null}
           <div style={css.question}>{questionText}</div>
           {isPending ? (
             <div style={css.pending}>⏳ 等待答复…</div>
