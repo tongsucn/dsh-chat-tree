@@ -90,6 +90,16 @@ export function branchNotice(state: ChatTreeFoldState, node: ChatTreeNodeState):
   return lines.join('\n');
 }
 
+/** Full-tree checkpoint text (injected at session start when the tree exists). */
+export function checkpointText(state: ChatTreeFoldState): string {
+  const lines: string[] = [];
+  lines.push('<chat-tree checkpoint>');
+  lines.push('Complete current conversation tree (rebuild your mental model from this if earlier messages were compacted):');
+  lines.push(treeDump(state));
+  lines.push('</chat-tree checkpoint>');
+  return lines.join('\n');
+}
+
 /** The visible user message content (quote + question, decision D3). */
 export function questionText(anchor: ChatTreeAnchor | null, question: string): string {
   if (!anchor) return question;

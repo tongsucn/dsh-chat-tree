@@ -21,9 +21,19 @@ export interface ChatTreeAnchor {
  * renders these as collapsed context rows; the tree view reads the structured
  * fields directly.
  */
+export interface ChatTreeSourceNode {
+  readonly id: string;
+  readonly parentId: string | null;
+  readonly anchor: ChatTreeAnchor | null;
+  readonly question: string;
+  readonly createdAt: number;
+}
+
 export type ChatTreeSource =
   /** Session-start convention message explaining the tree notation. */
   | { readonly kind: 'chat-tree'; readonly seed: true }
+  /** Full-tree checkpoint: the complete node list (survives compaction). */
+  | { readonly kind: 'chat-tree'; readonly checkpoint: true; readonly nodes: readonly ChatTreeSourceNode[] }
   /** One branch descriptor: a new node anchored to a span of an answer. */
   | {
       readonly kind: 'chat-tree';

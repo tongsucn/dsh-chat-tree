@@ -23,7 +23,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Session, SessionId } from '@deepseek-ai/dsh-session';
 import type { ChatTreeAskRequest, ChatTreeAskResult } from './types/types.ts';
 import { foldChatTreeLog, resolveParentId, type ChatTreeNodeState } from './host/fold.ts';
-import { branchNotice, questionText, SEED_TEXT } from './host/describe.ts';
+import { branchNotice, checkpointText, questionText, SEED_TEXT } from './host/describe.ts';
 import { registerChatTreeProjection } from './host/projection.ts';
 
 declare module '@deepseek-ai/cordis' {
@@ -34,9 +34,29 @@ declare module '@deepseek-ai/cordis' {
 
 const textBlock = (text: string): { type: 'text'; text: string } => ({ type: 'text', text });
 
-/** Shared by the session-start seed hook. */
+/** Shared by the session-start hook: seed the convention, or checkpoint the tree. */
 export function maybeInjectSeed(ctx: Context, agent: Agent): void {
   const state = foldChatTreeLog(agent.session.events);
+  if (state.nodes.length > 0) {
+    // Tree exists: publish a full checkpoint so the model (and, after a
+    // compaction, the fold on restart) can rebuild the structure.
+    agent.inject(createUserMessage({
+      content: [textBlock(checkpointText(state))],
+      source: {
+        kind: 'chat-tree',
+        checkpoint: true,
+        nodes: state.nodes.map((node) => ({
+          id: node.id,
+          parentId: node.parentId,
+          anchor: node.anchor,
+          question: node.question,
+          createdAt: node.createdAt,
+        })),
+      },
+    }));
+    ctx.logger.info('[chat-tree] tree checkpoint injected for session', agent.id);
+    return;
+  }
   if (state.seedInjected) return;
   agent.inject(createUserMessage({
     content: [textBlock(SEED_TEXT)],

@@ -123,6 +123,31 @@ const turnEnd = (turn) => ev('turn/end', { turn, reason: 'complete' });
   console.log('5. foreign injections ignored: OK');
 }
 
+// --- 5b. checkpoint restores the tree (post-compaction scenario) ---
+{
+  const log = [
+    ev('user/message', {
+      id: 'm-ck',
+      content: [{ type: 'text', text: '<chat-tree checkpoint>' }],
+      source: {
+        kind: 'chat-tree',
+        checkpoint: true,
+        nodes: [
+          { id: 't-1', parentId: null, anchor: null, question: 'root', createdAt: 1 },
+          { id: 't-2', parentId: 't-1', anchor: { messageId: 'a1', start: 0, end: 2, text: 'ab' }, question: 'leaf', createdAt: 2 },
+        ],
+      },
+    }),
+  ];
+  const state = foldChatTreeLog(log);
+  assert.equal(state.nodes.length, 2);
+  assert.equal(state.nodes[0].id, 't-1');
+  assert.equal(state.nodes[1].id, 't-2');
+  assert.equal(state.nodes[1].parentId, 't-1');
+  assert.equal(state.seedInjected, true);
+  console.log('5b. checkpoint restore: OK');
+}
+
 // --- 6. empty log ---
 {
   const state = foldChatTreeLog([]);

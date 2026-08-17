@@ -63,6 +63,8 @@ export function initChatTreeFold(): ChatTreeFoldState {
 interface SourceRecord {
   kind?: unknown;
   seed?: unknown;
+  checkpoint?: unknown;
+  nodes?: unknown;
   nodeId?: unknown;
   parentId?: unknown;
   anchor?: unknown;
@@ -86,6 +88,30 @@ export function foldChatTreeEvent(state: ChatTreeFoldState, event: SessionEvent)
       if (source.kind === 'chat-tree') {
         if (source.seed === true) {
           return state.seedInjected ? state : { ...state, seedInjected: true };
+        }
+        if (source.checkpoint === true) {
+          // Full-tree checkpoint: replace the node list (restores the tree
+          // after compaction consumed the per-branch messages).
+          if (!Array.isArray(source.nodes) || source.nodes.length === 0) return state;
+          const nodes: ChatTreeNodeState[] = [];
+          for (const record of source.nodes) {
+            if (typeof record !== 'object' || record === null) continue;
+            const candidate = record as { id?: unknown; parentId?: unknown; anchor?: unknown; question?: unknown; createdAt?: unknown };
+            if (typeof candidate.id !== 'string' || candidate.id.length === 0) continue;
+            nodes.push({
+              id: candidate.id,
+              parentId: typeof candidate.parentId === 'string' ? candidate.parentId : null,
+              anchor: isAnchor(candidate.anchor) ? candidate.anchor : null,
+              question: typeof candidate.question === 'string' ? candidate.question : '',
+              questionMessageId: null,
+              questionSeq: null,
+              answerMessageId: null,
+              answerSeq: null,
+              createdAt: typeof candidate.createdAt === 'number' ? candidate.createdAt : event.time,
+            });
+          }
+          if (nodes.length === 0) return state;
+          return { ...state, nodes, seedInjected: true, pendingBranchId: null };
         }
         const nodeId = typeof source.nodeId === 'string' && source.nodeId.length > 0 ? source.nodeId : null;
         if (nodeId === null) return state;
