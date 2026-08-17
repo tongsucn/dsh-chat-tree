@@ -188,6 +188,17 @@ function contentText(nodes: readonly { seq: number }[], seq: number | null): str
   return parts.length > 0 ? parts.join('\n') : null;
 }
 
+/** Plain text of the in-flight assistant output (text blocks only). */
+function partialText(partial: { blocks: readonly TextLike[] } | null): string | null {
+  if (!partial) return null;
+  const parts: string[] = [];
+  for (const block of partial.blocks) {
+    if (typeof block !== 'object' || block === null) continue;
+    if (block.kind === 'text' && typeof block.text === 'string') parts.push(block.text);
+  }
+  return parts.length > 0 ? parts.join('\n') : null;
+}
+
 function Highlighted({ text, anchor }: { text: string; anchor: string | null }): React.JSX.Element {
   if (!anchor) return <span>{text}</span>;
   const index = text.indexOf(anchor);
@@ -287,6 +298,7 @@ function NodeCard({
   collapsed,
   onToggle,
   onAsk,
+  streamText,
   children,
 }: {
   node: ChatTreeProjectionNode;
@@ -294,6 +306,8 @@ function NodeCard({
   collapsed: ReadonlySet<string>;
   onToggle: (id: string) => void;
   onAsk: (node: ChatTreeProjectionNode, answerText: string, selection: string, rect: AskDraft['rect']) => void;
+  /** Live text of the in-flight answer (streaming), when this node owns the running turn. */
+  streamText?: string | null;
   children?: React.ReactNode;
 }): React.JSX.Element {
   const isCollapsed = collapsed.has(node.id);
@@ -337,7 +351,14 @@ function NodeCard({
           {node.anchor && !questionLoaded ? <blockquote style={css.quote}>“{node.anchor.text}”</blockquote> : null}
           <div style={css.question}>{questionText}</div>
           {isPending ? (
-            <div style={css.pending}>⏳ 等待答复…</div>
+            streamText ? (
+              <div style={css.answer}>
+                {streamText}
+                <span style={{ opacity: 0.5 }}>▍</span>
+              </div>
+            ) : (
+              <div style={css.pending}>⏳ 等待答复…</div>
+            )
           ) : (
             <div style={css.answer} ref={answerRef} onContextMenu={onContextMenu}>
               {answerText !== null ? <Highlighted text={answerText} anchor={node.anchor?.text ?? null} /> : <span style={css.pending}>（答复在历史窗口之外，加载更多历史后可查看）</span>}
@@ -408,10 +429,17 @@ export function TreeView({ useSession, useProjection, ask }: TreeViewProps): Rea
     setDraft(null);
   };
 
+  // The in-flight partial belongs to the running turn — in our sequential
+  // ask flow that is always the newest pending node.
+  const pendingNodes = (tree?.nodes ?? []).filter((node) => node.answerSeq === null);
+  const streamTargetId = pendingNodes.length > 0 ? pendingNodes[pendingNodes.length - 1].id : null;
+  const streamFor = (node: ChatTreeProjectionNode): string | null =>
+    node.id === streamTargetId ? partialText(snapshot?.partial ?? null) : null;
+
   const renderNode = (node: ChatTreeProjectionNode): React.JSX.Element => {
     const children = byParent.get(node.id) ?? [];
     return (
-      <NodeCard key={node.id} node={node} nodes={snapshot?.nodes ?? []} collapsed={collapsed} onToggle={toggle} onAsk={openAsk}>
+      <NodeCard key={node.id} node={node} nodes={snapshot?.nodes ?? []} collapsed={collapsed} onToggle={toggle} onAsk={openAsk} streamText={streamFor(node)}>
         {children.length > 0 ? (
           <div style={css.branch}>
             {children.map((child) => renderNode(child))}
