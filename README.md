@@ -2,7 +2,7 @@
 
 Tree-structured follow-up conversations for the DSH Web UI.
 
-**Status: phase 3 complete (anchored follow-up interaction).** Design doc:
+**Status: phases 0–4 core complete — awaiting real-browser verification.** Design doc:
 `docs/prototype-design.md` (internal working doc, Chinese).
 
 ## What it does (target)
