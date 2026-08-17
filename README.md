@@ -2,7 +2,7 @@
 
 Tree-structured follow-up conversations for the DSH Web UI.
 
-**Status: phase 0 complete (skeleton verified end-to-end).** Design doc:
+**Status: phase 1 complete (injection pipeline).** Design doc:
 `docs/prototype-design.md` (internal working doc, Chinese).
 
 ## What it does (target)
@@ -18,30 +18,45 @@ Tree-structured follow-up conversations for the DSH Web UI.
 - The tree is never stored separately: it is folded from the session log, so
   it survives refresh, restart, and fork.
 
-## What exists today (phase 0)
+## What exists today
 
-- **Host face**: `ChatTreeService` — a Typert Remote service (`chatTree.ask`)
-  registered through the API gateway; currently validates + acknowledges.
-- **Typert artifacts**: hand-written equivalents of the generator output
-  (`src/typert.host.ts` host manifest, `src/client/remote.ts` client
-  contribution), verified against the loader and both registry faces.
-- **Client face**: a Cordis plugin that mounts the Remote contribution and
-  registers a "Tree" view tab (conversation.view slot) with an RPC test
-  panel — proves slot registration, session standard kit, and the full
-  client→host Remote round trip.
-- **Build**: `scripts/build.mjs` — tsc (host ESM + d.ts) + esbuild
-  (browser bundle in `window.__ModuleLoader__.load` format).
-- **Smoke test**: `scripts/smoke.mjs` — in-process gateway dispatch of
-  `chatTree.ask` (happy path + codec rejection + unknown method).
+- **Host face** (`src/index.ts`): `ChatTreeService` — the `chatTree.ask`
+  Remote endpoint. For each anchored follow-up it folds the session log,
+  allocates the branch id, resolves the parent node from the anchor, injects
+  the `<branch>` tree-description message (`agent.inject`), then queues the
+  question as a normal follow-up turn (`agent.followup`).
+- **Tree fold** (`src/host/fold.ts`): pure event→tree fold shared by the
+  service and the projection unit. Roots (unanchored questions, decision D2),
+  branches (anchored), question/answer correlation by turn.
+- **Model-facing texts** (`src/host/describe.ts`): session-start convention
+  message (deduped via the log), `<branch>` notices with a full tree dump,
+  question message with the quoted anchor (decision D3).
+- **chatTree projection** (`src/host/projection.ts`): session-projection
+  unit publishing the full tree to the browser via `useProjection('chatTree')`.
+- **Typert artifacts**: hand-written host manifest + client contribution with
+  zod codecs; verified against the loader and both registry faces.
+- **Client face**: mounts the Remote and registers a "Tree" view tab (v0
+  skeleton; the real tree renderer is phase 2).
+
+## Tests (`npm test`)
+
+- `scripts/test-fold.mjs` — fold unit tests (roots, branches, ids, seed,
+  foreign injections).
+- `scripts/test-ask.mjs` — ask() through the real gateway with stubbed
+  agents: inject-before-followup ordering, id allocation, parent resolution,
+  anchor-not-found / invalid-session rejection, seed dedup.
+- `scripts/test-projection.mjs` — chatTree unit folded by the REAL
+  session-projection registry over REAL detached sessions.
+- `scripts/smoke.mjs` — gateway dispatch smoke test.
 
 ## Layout
 
 - `src/index.ts` — host face: `ChatTreeService` (Typert Remote).
 - `src/typert.host.ts` — host Typert manifest.
-- `src/types/types.ts` — wire types for the Remote surface.
+- `src/types/types.ts` — wire types + `chat-tree` MessageSourceMap entry.
+- `src/host/` — fold, describe (model-facing text), projection unit, schemas.
 - `src/client/` — browser face: plugin entry, Remote contribution, Tree view.
 - `scripts/build.mjs` — build (tsc + esbuild; `--watch` for HMR dev loop).
-- `scripts/smoke.mjs` — in-process gateway smoke test.
 
 ## Develop
 
@@ -49,7 +64,7 @@ Tree-structured follow-up conversations for the DSH Web UI.
 npm install
 npm run build       # one-shot
 npm run watch       # tsc --watch + esbuild --watch (client-hmr hot reload)
-node scripts/smoke.mjs
+npm test
 ```
 
 ### Mount into a profile
@@ -66,8 +81,6 @@ pnpm add -w link:/path/to/dsh-chat-tree
 
 ## Roadmap
 
-- Phase 1: injection pipeline — `agent.inject` (tree description) +
-  `agent.followup` (question), chatTree session projection.
 - Phase 2: read-only tree renderer (anchored spans, branch lines).
 - Phase 3: selection → context menu → floating composer → node creation.
 - Phase 4: polish (collapse UX, compaction re-injection, streaming).

@@ -7,34 +7,7 @@
  * `./typert` exports subpath and registers it into `ctx.typert`, which the
  * API gateway consults to validate and dispatch Remote invocations.
  */
-import { z } from 'zod';
-
-const anchorSchema = z.object({
-  messageId: z.string().min(1),
-  start: z.number().int().nonnegative(),
-  end: z.number().int().nonnegative(),
-  text: z.string(),
-}).readonly();
-
-const askRequestSchema = z.object({
-  sessionId: z.string().min(1),
-  anchor: z.union([anchorSchema, z.null()]).readonly(),
-  question: z.string(),
-}).readonly();
-
-const askAcceptedSchema = z.object({
-  accepted: z.literal(true),
-}).readonly();
-
-const askInvalidSessionSchema = z.object({
-  code: z.literal('invalid-session'),
-  sessionId: z.string().min(1),
-}).readonly();
-
-const askResultSchema = z.union([
-  z.object({ ok: z.literal(true), value: askAcceptedSchema }).readonly(),
-  z.object({ ok: z.literal(false), error: askInvalidSessionSchema }).readonly(),
-]);
+import { chatTreeAskRequestSchema, chatTreeAskResultSchema } from './host/schemas.ts';
 
 /** One shared invocation descriptor (host manifest and client contribution both consume it). */
 export const chatTreeAskDescriptor = {
@@ -51,14 +24,14 @@ export const chatTreeAskDescriptor = {
       codec: {
         mode: 'strict',
         typeSymbol: 'dsh-chat-tree/types#ChatTreeAskRequest',
-        schema: askRequestSchema,
+        schema: chatTreeAskRequestSchema,
       },
     },
   ],
   result: {
     mode: 'strict',
     typeSymbol: 'dsh-chat-tree/types#ChatTreeAskResult',
-    schema: askResultSchema,
+    schema: chatTreeAskResultSchema,
   },
   sourceLocation: { file: 'src/index.ts', line: 1, column: 1 },
 } as const;
@@ -97,15 +70,19 @@ export const TYPERT = {
           },
           {
             name: 'ChatTreeAskAccepted',
-            declaration: 'export interface ChatTreeAskAccepted {\n    readonly accepted: true;\n}',
+            declaration: 'export interface ChatTreeAskAccepted {\n    readonly accepted: true;\n    readonly nodeId: string;\n}',
           },
           {
             name: 'ChatTreeAskInvalidSession',
             declaration: 'export interface ChatTreeAskInvalidSession {\n    readonly code: \'invalid-session\';\n    readonly sessionId: string;\n}',
           },
           {
+            name: 'ChatTreeAskAnchorNotFound',
+            declaration: 'export interface ChatTreeAskAnchorNotFound {\n    readonly code: \'anchor-not-found\';\n    readonly messageId: string;\n}',
+          },
+          {
             name: 'ChatTreeAskResult',
-            declaration: 'export type ChatTreeAskResult =\n  | { readonly ok: true; readonly value: ChatTreeAskAccepted }\n  | { readonly ok: false; readonly error: ChatTreeAskInvalidSession };',
+            declaration: 'export type ChatTreeAskResult =\n  | { readonly ok: true; readonly value: ChatTreeAskAccepted }\n  | { readonly ok: false; readonly error: ChatTreeAskInvalidSession | ChatTreeAskAnchorNotFound };',
           },
         ],
       },

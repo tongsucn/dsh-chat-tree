@@ -1,7 +1,9 @@
 /**
  * In-process smoke test: gateway dispatch of chatTree.ask without HTTP.
  * Exercises the exact code path the browser RPC takes on the host side:
- * descriptor resolution -> argument validation -> service call -> result validation.
+ * descriptor resolution -> argument validation -> service call -> result
+ * validation — with stubbed sessions/agents capturing the inject/followup
+ * calls.
  */
 import { Context } from '@deepseek-ai/cordis';
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry';
@@ -9,12 +11,22 @@ import TypertGateway from '@deepseek-ai/dsh-api-gateway';
 import ChatTreeService from '../lib/index.js';
 import { TYPERT } from '../lib/typert.host.js';
 
+const calls = [];
+const stubSession = { events: [] };
+const stubAgent = {
+  id: 'sess-1',
+  session: stubSession,
+  inject: (message) => calls.push(['inject', message]),
+  followup: (message) => calls.push(['followup', message]),
+};
+
 const app = new Context();
+app.provide('sessions', { get: (id) => (id === 'sess-1' ? stubSession : undefined) });
+app.provide('agents', { get: (id) => (id === 'sess-1' ? stubAgent : undefined) });
 app.plugin(TypertRegistry);
 app.plugin(TypertGateway);
 app.plugin(ChatTreeService);
 
-// Cordis 4: plugin() starts the fiber immediately; give async applies a tick.
 const waitFor = async (probe, label) => {
   for (let i = 0; i < 50; i++) {
     const value = probe();
@@ -31,8 +43,6 @@ await waitFor(() => app.chatTree, 'chatTree');
 // Register the manifest exactly as typert-loader does (ctx.typert.register).
 const dispose = app.typert.register(TYPERT);
 
-
-
 // 1. happy path
 const ok = await gateway.invoke({
   namespace: 'chatTree',
@@ -40,6 +50,7 @@ const ok = await gateway.invoke({
   args: { request: { sessionId: 'sess-1', anchor: null, question: 'hello tree' } },
 });
 console.log('1. happy path:', JSON.stringify(ok));
+console.log('   calls:', calls.map(([kind]) => kind).join(' -> '), '| nodeId:', calls[1] && calls[1][1].source.nodeId);
 
 // 2. invalid payload must be rejected by the codec
 try {
