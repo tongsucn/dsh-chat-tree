@@ -1,13 +1,14 @@
 /**
- * Tree view (phase 2): renders the chatTree projection as a read-only tree
- * of question/answer nodes with anchored-span highlighting, per-node
- * collapse, and branch lines. Phase 3 adds the anchored 追问 interaction.
+ * Tree view (phase 3): renders the chatTree projection as a tree of
+ * question/answer nodes. Selecting a span inside an answer and right-clicking
+ * opens the 追问 (follow-up) menu; the floating composer sends an anchored
+ * question through chatTree.ask, and the new branch appears (pending until
+ * the answer lands).
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { ConvViewProps } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
-import type { ChatTreeProjectionNode, ChatTreeProjectionView } from '../types/types.ts';
-import type { ChatTreeAskRequest, ChatTreeAskResult } from '../types/types.ts';
+import type { ChatTreeAnchor, ChatTreeAskRequest, ChatTreeAskResult, ChatTreeProjectionNode, ChatTreeProjectionView } from '../types/types.ts';
 
 /** Business props provided by the registration inject factory. */
 export interface TreeViewInjected {
@@ -31,6 +32,9 @@ const css = {
     color: 'var(--dsw-alias-text-1, #1a1a1a)',
     boxSizing: 'border-box' as const,
   },
+  toolbar: { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px', flexWrap: 'wrap' as const },
+  hint: { opacity: 0.6, fontSize: '12px' },
+  tinyButton: { fontSize: '11px', padding: '2px 8px', cursor: 'pointer' },
   empty: { opacity: 0.65, padding: '24px 0' },
   rootList: { display: 'flex', flexDirection: 'column', gap: '12px' },
   branch: {
@@ -92,14 +96,71 @@ const css = {
     opacity: 0.9,
   },
   question: { whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const },
-  answer: { whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const, fontSize: '12.5px' },
-  mark: {
-    background: 'var(--dsw-accent-soft, #ffe58f)',
-    padding: '0 2px',
-    borderRadius: '3px',
-  },
+  answer: { whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const, fontSize: '12.5px', cursor: 'text' },
+  mark: { background: 'var(--dsw-accent-soft, #ffe58f)', padding: '0 2px', borderRadius: '3px' },
   pending: { opacity: 0.6, fontStyle: 'italic' as const },
-  footer: { marginTop: '16px', paddingTop: '12px', borderTop: '1px dashed var(--dsw-alias-border-l2, #ccc)', opacity: 0.6, fontSize: '11px' },
+  menu: {
+    position: 'fixed' as const,
+    zIndex: 1000,
+    background: 'var(--dsw-alias-bg-raised, #fff)',
+    border: '1px solid var(--dsw-alias-border-l2, #ccc)',
+    borderRadius: '8px',
+    boxShadow: '0 4px 16px rgba(0,0,0,0.18)',
+    padding: '4px',
+    minWidth: '140px',
+  },
+  menuItem: {
+    display: 'block',
+    width: '100%',
+    textAlign: 'left' as const,
+    border: 'none',
+    background: 'transparent',
+    padding: '6px 10px',
+    borderRadius: '6px',
+    cursor: 'pointer',
+    fontSize: '12.5px',
+    color: 'inherit',
+  },
+  panel: {
+    position: 'fixed' as const,
+    zIndex: 1001,
+    width: 'min(420px, calc(100vw - 32px))',
+    background: 'var(--dsw-alias-bg-raised, #fff)',
+    border: '1px solid var(--dsw-alias-border-l2, #ccc)',
+    borderRadius: '10px',
+    boxShadow: '0 8px 28px rgba(0,0,0,0.22)',
+    padding: '10px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+  },
+  panelQuote: {
+    margin: 0,
+    maxHeight: '72px',
+    overflowY: 'auto',
+    padding: '6px 8px',
+    fontSize: '11.5px',
+    opacity: 0.8,
+    background: 'var(--dsw-alias-bg-muted, #f4f4f4)',
+    borderRadius: '6px',
+    whiteSpace: 'pre-wrap' as const,
+    wordBreak: 'break-word' as const,
+  },
+  textarea: {
+    width: '100%',
+    boxSizing: 'border-box' as const,
+    minHeight: '56px',
+    resize: 'vertical' as const,
+    border: '1px solid var(--dsw-alias-border-l2, #ccc)',
+    borderRadius: '6px',
+    padding: '6px 8px',
+    fontSize: '13px',
+    fontFamily: 'inherit',
+    background: 'var(--dsw-alias-bg-input, #fff)',
+    color: 'inherit',
+  },
+  panelActions: { display: 'flex', gap: '8px', justifyContent: 'flex-end' },
+  panelError: { fontSize: '11.5px', color: '#c0392b', opacity: 0.9 },
 } satisfies Record<string, React.CSSProperties>;
 
 // ── content helpers ───────────────────────────────────────────────────────
@@ -127,7 +188,6 @@ function contentText(nodes: readonly { seq: number }[], seq: number | null): str
   return parts.length > 0 ? parts.join('\n') : null;
 }
 
-/** Highlight the first occurrence of anchorText inside text (substring match). */
 function Highlighted({ text, anchor }: { text: string; anchor: string | null }): React.JSX.Element {
   if (!anchor) return <span>{text}</span>;
   const index = text.indexOf(anchor);
@@ -141,6 +201,84 @@ function Highlighted({ text, anchor }: { text: string; anchor: string | null }):
   );
 }
 
+// ── 追问 menu + floating composer ─────────────────────────────────────────
+
+interface AskDraft {
+  /** The node whose answer contains the selection (its parent). */
+  node: ChatTreeProjectionNode;
+  anchor: ChatTreeAnchor;
+  /** Selection rect for positioning (before the panel opens). */
+  rect: { x: number; y: number; width: number; height: number };
+}
+
+function clampRect(rect: { x: number; y: number; width: number; height: number }): { x: number; y: number } {
+  const margin = 8;
+  const x = Math.min(Math.max(margin, rect.x), window.innerWidth - 200);
+  const y = Math.min(Math.max(margin, rect.y + rect.height + 6), window.innerHeight - 120);
+  return { x, y };
+}
+
+/** Floating composer: quote + textarea + send/cancel. */
+function AskPanel({
+  draft,
+  onCancel,
+  onSubmit,
+}: {
+  draft: AskDraft;
+  onCancel: () => void;
+  onSubmit: (question: string) => Promise<void>;
+}): React.JSX.Element {
+  const [question, setQuestion] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { x, y } = clampRect(draft.rect);
+
+  const submit = async (): Promise<void> => {
+    if (busy || question.trim().length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit(question.trim());
+    } catch (caught) {
+      setError(String(caught));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ ...css.panel, left: x, top: y }} onClick={(event) => event.stopPropagation()}>
+      <div style={{ fontWeight: 600, fontSize: '12px', opacity: 0.85 }}>💬 追问此段</div>
+      <blockquote style={css.panelQuote}>“{draft.anchor.text}”</blockquote>
+      <textarea
+        style={css.textarea}
+        autoFocus
+        value={question}
+        placeholder="输入你的追问…（Enter 发送，Shift+Enter 换行，Esc 取消）"
+        onChange={(event) => setQuestion(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            void submit();
+          } else if (event.key === 'Escape') {
+            onCancel();
+          }
+        }}
+      />
+      {error ? <div style={css.panelError}>{error}</div> : null}
+      <div style={css.panelActions}>
+        <button style={css.tinyButton} onClick={onCancel} disabled={busy}>取消</button>
+        <button
+          style={{ ...css.tinyButton, fontWeight: 600 }}
+          onClick={() => void submit()}
+          disabled={busy || question.trim().length === 0}
+        >
+          {busy ? '发送中…' : '发送'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ── node card ─────────────────────────────────────────────────────────────
 
 function NodeCard({
@@ -148,19 +286,38 @@ function NodeCard({
   nodes,
   collapsed,
   onToggle,
+  onAsk,
   children,
 }: {
   node: ChatTreeProjectionNode;
   nodes: readonly { seq: number }[];
   collapsed: ReadonlySet<string>;
   onToggle: (id: string) => void;
+  onAsk: (node: ChatTreeProjectionNode, answerText: string, selection: string, rect: AskDraft['rect']) => void;
   children?: React.ReactNode;
 }): React.JSX.Element {
   const isCollapsed = collapsed.has(node.id);
   const questionText = contentText(nodes, node.questionSeq) ?? node.question;
   const answerText = contentText(nodes, node.answerSeq);
   const isRoot = node.parentId === null;
-  const isPending = node.answerSeq === null;
+  const isPending = node.answerSeq === null || node.answerMessageId === null;
+  const answerRef = useRef<HTMLDivElement | null>(null);
+
+  const onContextMenu = (event: React.MouseEvent): void => {
+    // 追问 only on a non-empty selection inside this answer.
+    const selection = window.getSelection();
+    const selected = selection?.toString().trim();
+    if (!selected || selected.length === 0 || selected.length > 2000) return;
+    if (!answerRef.current?.contains(selection?.anchorNode ?? null)) return;
+    if (!answerText || !answerText.includes(selected)) return;
+    if (isPending || !node.answerMessageId) return;
+    event.preventDefault();
+    const range = selection?.getRangeAt(0);
+    const rect = range?.getBoundingClientRect();
+    if (!range || !rect) return;
+    const start = answerText.indexOf(selected);
+    onAsk(node, answerText, selected, { x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+  };
 
   return (
     <div style={css.card}>
@@ -180,7 +337,7 @@ function NodeCard({
           {isPending ? (
             <div style={css.pending}>⏳ 等待答复…</div>
           ) : (
-            <div style={css.answer}>
+            <div style={css.answer} ref={answerRef} onContextMenu={onContextMenu}>
               {answerText !== null ? <Highlighted text={answerText} anchor={node.anchor?.text ?? null} /> : <span style={css.pending}>（答复在历史窗口之外，加载更多历史后可查看）</span>}
             </div>
           )}
@@ -197,7 +354,8 @@ export function TreeView({ useSession, useProjection, ask }: TreeViewProps): Rea
   const snapshot = useSession((s) => s);
   const tree = useProjection('chatTree');
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const [expandedAll, setExpandedAll] = useState(false);
+  const [draft, setDraft] = useState<AskDraft | null>(null);
+  const [lastResult, setLastResult] = useState<string | null>(null);
 
   const toggle = (id: string): void => {
     setCollapsed((previous) => {
@@ -210,11 +368,9 @@ export function TreeView({ useSession, useProjection, ask }: TreeViewProps): Rea
 
   const collapseAll = (): void => {
     setCollapsed(new Set(tree?.nodes.map((node) => node.id) ?? []));
-    setExpandedAll(false);
   };
   const expandAll = (): void => {
     setCollapsed(new Set());
-    setExpandedAll(true);
   };
 
   const byParent = useMemo(() => {
@@ -227,10 +383,33 @@ export function TreeView({ useSession, useProjection, ask }: TreeViewProps): Rea
     return map;
   }, [tree]);
 
+  const openAsk = (node: ChatTreeProjectionNode, _answerText: string, selection: string, rect: AskDraft['rect']): void => {
+    if (!node.answerMessageId) return;
+    const start = _answerText.indexOf(selection);
+    setDraft({
+      node,
+      anchor: {
+        messageId: node.answerMessageId,
+        start: start >= 0 ? start : 0,
+        end: start >= 0 ? start + selection.length : selection.length,
+        text: selection,
+      },
+      rect,
+    });
+  };
+
+  const submitAsk = async (question: string): Promise<void> => {
+    const sessionId = snapshot?.sessionId;
+    if (!sessionId || !draft) return;
+    const result = await ask({ sessionId, anchor: draft.anchor, question });
+    setLastResult(result.ok ? '✅ 分支已创建' : '❌ ' + (result.error.code ?? 'unknown'));
+    setDraft(null);
+  };
+
   const renderNode = (node: ChatTreeProjectionNode): React.JSX.Element => {
     const children = byParent.get(node.id) ?? [];
     return (
-      <NodeCard key={node.id} node={node} nodes={snapshot?.nodes ?? []} collapsed={collapsed} onToggle={toggle}>
+      <NodeCard key={node.id} node={node} nodes={snapshot?.nodes ?? []} collapsed={collapsed} onToggle={toggle} onAsk={openAsk}>
         {children.length > 0 ? (
           <div style={css.branch}>
             {children.map((child) => renderNode(child))}
@@ -243,62 +422,32 @@ export function TreeView({ useSession, useProjection, ask }: TreeViewProps): Rea
   const roots = byParent.get(null) ?? [];
 
   return (
-    <div style={css.root}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
+    <div style={css.root} onClick={() => setDraft((current) => (current ? null : current))}>
+      <div style={css.toolbar}>
         <strong>🌳 对话树</strong>
-        <span style={{ opacity: 0.6, fontSize: '12px' }}>{tree?.nodes.length ?? 0} 个分支</span>
+        <span style={css.hint}>{tree?.nodes.length ?? 0} 个分支 · 在答复中选中文字后右键可发起追问</span>
         {roots.length > 0 ? (
           <span style={{ display: 'flex', gap: '6px' }}>
-            <button style={{ fontSize: '11px', padding: '2px 8px' }} onClick={collapseAll}>全部折叠</button>
-            <button style={{ fontSize: '11px', padding: '2px 8px' }} onClick={expandAll}>全部展开</button>
+            <button style={css.tinyButton} onClick={collapseAll}>全部折叠</button>
+            <button style={css.tinyButton} onClick={expandAll}>全部展开</button>
           </span>
         ) : null}
+        {lastResult ? <span style={{ fontSize: '11px', opacity: 0.8 }}>{lastResult}</span> : null}
       </div>
       {!tree || tree.nodes.length === 0 ? (
-        <div style={css.empty}>这个会话还没有树状分支。在时间线视图中直接提问会形成根分支；阶段 3 将支持在答复中选中文本发起追问。</div>
+        <div style={css.empty}>这个会话还没有树状分支。在时间线视图中直接提问会形成根分支；在树视图中对答复选中文字右键即可发起追问。</div>
       ) : (
         <div style={css.rootList}>
           {roots.map((node) => renderNode(node))}
         </div>
       )}
-      <div style={css.footer}>
-        v0.2 骨架 · 右键追问交互在阶段 3。· <code>chatTree.ask</code> RPC 测试按钮保留：
-        <RpcTestButton ask={ask} sessionId={snapshot?.sessionId ?? null} />
-      </div>
+      {draft ? (
+        <AskPanel
+          draft={draft}
+          onCancel={() => setDraft(null)}
+          onSubmit={submitAsk}
+        />
+      ) : null}
     </div>
-  );
-}
-
-function RpcTestButton({
-  ask,
-  sessionId,
-}: {
-  ask: TreeViewInjected['ask'];
-  sessionId: string | null;
-}): React.JSX.Element {
-  const [status, setStatus] = useState<'idle' | 'busy' | 'done'>('idle');
-  const [last, setLast] = useState('');
-  return (
-    <span style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
-      <button
-        style={{ fontSize: '11px' }}
-        disabled={!sessionId || status === 'busy'}
-        onClick={async () => {
-          if (!sessionId) return;
-          setStatus('busy');
-          try {
-            const result = await ask({ sessionId, anchor: null, question: '(RPC test)' });
-            setLast(JSON.stringify(result));
-            setStatus('done');
-          } catch (error) {
-            setLast(String(error));
-            setStatus('done');
-          }
-        }}
-      >
-        {status === 'busy' ? '…' : 'RPC test'}
-      </button>
-      {last ? <code style={{ fontSize: '10px' }}>{last}</code> : null}
-    </span>
   );
 }

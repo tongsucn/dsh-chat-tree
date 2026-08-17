@@ -66,7 +66,7 @@ const snapshot = app.sessionProjections.snapshot(session);
 const tree = snapshot.values['chatTree'];
 
 assert.ok(tree, 'chatTree projection present');
-assert.equal(tree.version, 2);
+assert.equal(tree.version, 3);
 assert.equal(tree.nodes.length, 2);
 assert.equal(tree.nodes[0].id, 't-1');
 assert.equal(tree.nodes[0].answerSeq, 2);
@@ -75,6 +75,7 @@ assert.equal(tree.nodes[1].parentId, 't-1');
 assert.equal(tree.nodes[1].question, 'leaf q?');
 assert.equal(tree.nodes[1].questionSeq, 6);
 assert.equal(tree.nodes[1].answerSeq, 7);
+assert.equal(tree.nodes[1].answerMessageId, 'a2');
 assert.equal(tree.seedInjected, false);
 console.log('projection snapshot:', JSON.stringify(tree, null, 1));
 

@@ -2,7 +2,7 @@
 
 Tree-structured follow-up conversations for the DSH Web UI.
 
-**Status: phase 1 complete (injection pipeline).** Design doc:
+**Status: phase 2 complete (read-only tree view).** Design doc:
 `docs/prototype-design.md` (internal working doc, Chinese).
 
 ## What it does (target)

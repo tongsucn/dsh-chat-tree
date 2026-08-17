@@ -47,11 +47,12 @@ export interface ChatTreeProjectionNode {
   readonly question: string;
   readonly questionSeq: number | null;
   readonly answerSeq: number | null;
+  readonly answerMessageId: string | null;
   readonly createdAt: number;
 }
 
 export interface ChatTreeProjectionView {
-  readonly version: 2;
+  readonly version: 3;
   readonly seedInjected: boolean;
   readonly nodes: readonly ChatTreeProjectionNode[];
 }

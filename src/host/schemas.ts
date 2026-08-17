@@ -47,12 +47,13 @@ export const chatTreeProjectionNodeSchema = z.object({
   question: z.string(),
   questionSeq: z.union([z.number().int().nonnegative(), z.null()]),
   answerSeq: z.union([z.number().int().nonnegative(), z.null()]),
+  answerMessageId: z.union([z.string().min(1), z.null()]),
   createdAt: z.number(),
 }).readonly();
 
 /** View shape of the chatTree projection (what the browser reads). */
 export const chatTreeProjectionSchema = z.object({
-  version: z.literal(2),
+  version: z.literal(3),
   seedInjected: z.boolean(),
   nodes: z.array(chatTreeProjectionNodeSchema),
 }).readonly();

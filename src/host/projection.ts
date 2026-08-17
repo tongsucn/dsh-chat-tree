@@ -19,7 +19,7 @@ export function registerChatTreeProjection(ctx: Context): void {
       init: initChatTreeFold,
       apply: (state, event) => foldChatTreeEvent(state, event),
       view: (state) => ({
-        version: 2,
+        version: 3,
         seedInjected: state.seedInjected,
         nodes: state.nodes.map((node) => ({
           id: node.id,
@@ -28,10 +28,11 @@ export function registerChatTreeProjection(ctx: Context): void {
           question: node.question,
           questionSeq: node.questionSeq,
           answerSeq: node.answerSeq,
+          answerMessageId: node.answerMessageId,
           createdAt: node.createdAt,
         })),
       }),
-      stateVersion: 2,
+      stateVersion: 3,
     });
   });
 }
