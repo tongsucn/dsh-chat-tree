@@ -25,7 +25,11 @@ export interface ChatTreeNodeState {
   readonly anchor: ChatTreeAnchor | null;
   readonly question: string;
   readonly questionMessageId: string | null;
+  /** Event seq of the question user/message (client content lookup). */
+  readonly questionSeq: number | null;
   readonly answerMessageId: string | null;
+  /** Event seq of the answer assistant/message (client content lookup). */
+  readonly answerSeq: number | null;
   readonly createdAt: number;
 }
 
@@ -40,6 +44,8 @@ export interface ChatTreeFoldState {
   readonly questionTurns: ReadonlyMap<string, number>;
   /** turn number -> last assistant message id of that turn. */
   readonly lastAssistant: ReadonlyMap<number, string>;
+  /** turn number -> event seq of the last assistant message of that turn. */
+  readonly lastAssistantSeq: ReadonlyMap<number, number>;
 }
 
 export function initChatTreeFold(): ChatTreeFoldState {
@@ -50,6 +56,7 @@ export function initChatTreeFold(): ChatTreeFoldState {
     currentTurn: null,
     questionTurns: new Map(),
     lastAssistant: new Map(),
+    lastAssistantSeq: new Map(),
   };
 }
 
@@ -91,7 +98,9 @@ export function foldChatTreeEvent(state: ChatTreeFoldState, event: SessionEvent)
           anchor,
           question,
           questionMessageId: null,
+          questionSeq: null,
           answerMessageId: null,
+          answerSeq: null,
           createdAt: event.time,
         };
         return {
@@ -108,7 +117,9 @@ export function foldChatTreeEvent(state: ChatTreeFoldState, event: SessionEvent)
         if (state.pendingBranchId !== null) {
           // Attach this question to the pending branch.
           const nodes = state.nodes.map((node) =>
-            node.id === state.pendingBranchId ? { ...node, questionMessageId: messageId } : node,
+            node.id === state.pendingBranchId
+              ? { ...node, questionMessageId: messageId, questionSeq: event.seq }
+              : node,
           );
           return { ...state, nodes, pendingBranchId: null, questionTurns };
         }
@@ -119,7 +130,9 @@ export function foldChatTreeEvent(state: ChatTreeFoldState, event: SessionEvent)
           anchor: null,
           question: plainText(event.data),
           questionMessageId: messageId,
+          questionSeq: event.seq,
           answerMessageId: null,
+          answerSeq: null,
           createdAt: event.time,
         };
         return { ...state, nodes: [...state.nodes, node], questionTurns };
@@ -131,19 +144,22 @@ export function foldChatTreeEvent(state: ChatTreeFoldState, event: SessionEvent)
       if (messageId === null) return state;
       const lastAssistant = new Map(state.lastAssistant);
       lastAssistant.set(event.data.turn, messageId);
-      return { ...state, lastAssistant };
+      const lastAssistantSeq = new Map(state.lastAssistantSeq);
+      lastAssistantSeq.set(event.data.turn, event.seq);
+      return { ...state, lastAssistant, lastAssistantSeq };
     }
     case 'turn/end': {
       const turn = event.data.turn;
       const answerId = state.lastAssistant.get(turn) ?? null;
-      if (answerId === null) return state;
+      const answerSeq = state.lastAssistantSeq.get(turn) ?? null;
+      if (answerId === null || answerSeq === null) return state;
       let changed = false;
       const questionTurns = state.questionTurns;
       const nodes = state.nodes.map((node) => {
         if (node.answerMessageId !== null || node.questionMessageId === null) return node;
         if (questionTurns.get(node.questionMessageId) !== turn) return node;
         changed = true;
-        return { ...node, answerMessageId: answerId };
+        return { ...node, answerMessageId: answerId, answerSeq };
       });
       if (!changed) return state;
       return { ...state, nodes };

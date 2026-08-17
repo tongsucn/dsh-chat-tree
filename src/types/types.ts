@@ -39,6 +39,29 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
+/** The chatTree projection value type (declared here so host and client share it). */
+export interface ChatTreeProjectionNode {
+  readonly id: string;
+  readonly parentId: string | null;
+  readonly anchor: ChatTreeAnchor | null;
+  readonly question: string;
+  readonly questionSeq: number | null;
+  readonly answerSeq: number | null;
+  readonly createdAt: number;
+}
+
+export interface ChatTreeProjectionView {
+  readonly version: 2;
+  readonly seedInjected: boolean;
+  readonly nodes: readonly ChatTreeProjectionNode[];
+}
+
+declare module '@deepseek-ai/dsh-session-projection/types' {
+  interface SessionProjectionMap {
+    chatTree: ChatTreeProjectionView;
+  }
+}
+
 /** One anchored follow-up request. `anchor` is null for unanchored root questions. */
 export interface ChatTreeAskRequest {
   readonly sessionId: string;

@@ -97,7 +97,9 @@ export class ChatTreeService extends TypertRemoteService {
       anchor: anchor ?? null,
       question,
       questionMessageId: null,
+      questionSeq: null,
       answerMessageId: null,
+      answerSeq: null,
       createdAt: Date.now(),
     };
 

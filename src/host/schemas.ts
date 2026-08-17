@@ -39,19 +39,22 @@ export const chatTreeAskResultSchema = z.union([
   z.object({ ok: z.literal(false), error: chatTreeAskAnchorNotFoundSchema }).readonly(),
 ]);
 
+/** One tree node as published to the browser (content is looked up by seq). */
+export const chatTreeProjectionNodeSchema = z.object({
+  id: z.string().min(1),
+  parentId: z.union([z.string(), z.null()]),
+  anchor: z.union([chatTreeAnchorSchema, z.null()]),
+  question: z.string(),
+  questionSeq: z.union([z.number().int().nonnegative(), z.null()]),
+  answerSeq: z.union([z.number().int().nonnegative(), z.null()]),
+  createdAt: z.number(),
+}).readonly();
+
 /** View shape of the chatTree projection (what the browser reads). */
 export const chatTreeProjectionSchema = z.object({
-  version: z.literal(1),
+  version: z.literal(2),
   seedInjected: z.boolean(),
-  nodes: z.array(z.object({
-    id: z.string().min(1),
-    parentId: z.union([z.string(), z.null()]),
-    anchor: z.union([chatTreeAnchorSchema, z.null()]),
-    question: z.string(),
-    questionMessageId: z.union([z.string(), z.null()]),
-    answerMessageId: z.union([z.string(), z.null()]),
-    createdAt: z.number(),
-  }).readonly()),
+  nodes: z.array(chatTreeProjectionNodeSchema),
 }).readonly();
 
 export type ChatTreeProjectionView = z.infer<typeof chatTreeProjectionSchema>;

@@ -10,12 +10,6 @@ import type {} from '@deepseek-ai/dsh-session-projection';
 import { chatTreeProjectionSchema, type ChatTreeProjectionView } from './schemas.ts';
 import { foldChatTreeEvent, initChatTreeFold, type ChatTreeFoldState } from './fold.ts';
 
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionMap {
-    chatTree: ChatTreeProjectionView;
-  }
-}
-
 /** Register the chatTree unit on the projection seam (effect-bound). */
 export function registerChatTreeProjection(ctx: Context): void {
   ctx.inject(['sessionProjections'], (projectionCtx) => {
@@ -25,19 +19,19 @@ export function registerChatTreeProjection(ctx: Context): void {
       init: initChatTreeFold,
       apply: (state, event) => foldChatTreeEvent(state, event),
       view: (state) => ({
-        version: 1,
+        version: 2,
         seedInjected: state.seedInjected,
         nodes: state.nodes.map((node) => ({
           id: node.id,
           parentId: node.parentId,
           anchor: node.anchor,
           question: node.question,
-          questionMessageId: node.questionMessageId,
-          answerMessageId: node.answerMessageId,
+          questionSeq: node.questionSeq,
+          answerSeq: node.answerSeq,
           createdAt: node.createdAt,
         })),
       }),
-      stateVersion: 1,
+      stateVersion: 2,
     });
   });
 }
