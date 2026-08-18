@@ -33,8 +33,14 @@ The browser renders the tree from a session projection
 
 ## Features
 
-- **Anchored follow-ups** — select any span of an answer, right-click, and ask
-  in a floating composer (Enter to send, Esc to cancel).
+- **Anchored follow-ups, everywhere answers appear** — select any span of an
+  answer and ask:
+  - in the **Chat timeline**, every finished AI answer has a hover **💬 追问**
+    action, and **right-clicking a selection inside the message** opens the
+    floating composer directly (no need to switch views);
+  - in the **Tree tab**, select a span → the floating **💬 追问此段** toolbar
+    appears, and right-clicking the selection (or the toolbar) opens the same
+    composer. Enter to send, Esc to cancel.
 - **Tree view tab** — roots and branches with branch lines, anchored-span
   highlighting, per-node collapse, collapse/expand all.
 - **Model-aware structure** — a session-start convention message plus per-branch
@@ -60,7 +66,8 @@ pnpm add -w link:/path/to/dsh-chat-tree
 # restart dsh web
 ```
 
-After the restart, a **Tree** tab appears in the session header.
+After the restart, a **Tree** tab appears in the session header, and every
+finished AI answer in the timeline gains a **💬 追问** action.
 
 ## Develop
 

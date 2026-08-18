@@ -17,6 +17,7 @@ import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client';
 import type { RemoteResult, TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol';
 import { TYPERT_REMOTE } from './remote.ts';
 import { TreeView } from './view.tsx';
+import { TimelineAskAction } from './timeline.tsx';
 import type { ChatTreeAskRequest, ChatTreeAskResult } from '../types/types.ts';
 
 /**
@@ -44,23 +45,32 @@ export function apply(ctx: ClientContext & Context): void {
     console.error('[chat-tree] remote mount failed:', error);
   });
 
-  // Register the view only after the namespace exists, and resolve the
+  // Register the views only after the namespace exists, and resolve the
   // namespace through an injection fiber so `remote.chatTree` is injectable.
   void mount.then(() => {
     ctx.inject(['remote.chatTree'], (injectCtx) => {
       const chatTreeRemote = injectCtx.remote.chatTree;
+      const ask = async (request: ChatTreeAskRequest): Promise<RemoteResult<ChatTreeAskResult>> => {
+        return chatTreeRemote.ask(request);
+      };
+      // Tree view tab (conversation.view ring).
       slots.inject('conversation.view', () =>
         slots.register({
           name: 'conversation.view',
           id: 'chat-tree',
           order: 10,
           label: () => 'Tree',
-          inject: () => ({
-            ask: async (request: ChatTreeAskRequest): Promise<RemoteResult<ChatTreeAskResult>> => {
-              return chatTreeRemote.ask(request);
-            },
-          }),
+          inject: () => ({ ask }),
         }, TreeView),
+      );
+      // Chat-timeline 追问 entry: one action per finalized assistant message.
+      slots.inject('conversation.chat.assistant-actions', () =>
+        slots.register({
+          name: 'conversation.chat.assistant-actions',
+          id: 'chat-tree',
+          order: 10,
+          inject: () => ({ ask }),
+        }, TimelineAskAction),
       );
     });
   });

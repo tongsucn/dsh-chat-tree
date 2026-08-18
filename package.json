@@ -1,6 +1,6 @@
 {
   "name": "dsh-chat-tree",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Tree-structured follow-up conversations for the DSH Web UI: anchor questions to any span of an answer, inject the tree shape into the model context, and rebuild everything from the session log.",
   "type": "module",
   "main": "lib/index.js",

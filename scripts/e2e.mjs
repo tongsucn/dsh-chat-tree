@@ -104,12 +104,66 @@ const selInfo = await page.evaluate(() => {
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, selected: sel.toString(), len: text.length };
 });
 console.log('selection:', JSON.stringify(selInfo));
-if (selInfo) {
-  await page.mouse.click(selInfo.x, selInfo.y, { button: 'right' });
+await sleep(800);
+const toolbarShown = await page.evaluate(() => document.body.innerText.includes('追问此段'));
+console.log('selection toolbar shown:', toolbarShown);
+await shot('11-toolbar');
+
+// Path A: click the selection toolbar button (no right-click needed).
+if (toolbarShown) {
+  await page.evaluate(() => {
+    const b = Array.from(document.querySelectorAll('button')).find((el) => (el.textContent || '').includes('追问此段'));
+    if (b) b.click();
+  });
 }
-await sleep(1000);
-console.log('menu shown:', await page.evaluate(() => document.body.innerText.includes('追问此段')));
-await shot('11-menu');
+await sleep(800);
+const panelShownA = await page.evaluate(() => document.body.innerText.includes('输入你的追问'));
+console.log('ask panel shown (toolbar path):', panelShownA);
+await shot('12-panel');
+
+// Path B (right-click still works): select another span, real right-click.
+if (!panelShownA) {
+  const selInfo2 = await page.evaluate(() => {
+    const candidates = Array.from(document.querySelectorAll('div')).filter((el) => {
+      const s = getComputedStyle(el);
+      return s.whiteSpace === 'pre-wrap' && el.textContent.length > 20;
+    });
+    const answer = candidates[candidates.length - 1];
+    if (!answer) return null;
+    const text = answer.textContent;
+    const start = Math.floor(text.length / 2);
+    const end = Math.min(text.length, start + 10);
+    const findTextNode = (el) => {
+      if (el.nodeType === Node.TEXT_NODE) return el;
+      for (const c of el.childNodes) { const r = findTextNode(c); if (r) return r; }
+      return null;
+    };
+    const tn = findTextNode(answer);
+    if (!tn) return null;
+    const range = document.createRange();
+    range.setStart(tn, start);
+    range.setEnd(tn, end);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const rect = range.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  });
+  if (selInfo2) {
+    await page.mouse.click(selInfo2.x, selInfo2.y, { button: 'right' });
+  }
+  await sleep(800);
+  const menuShown = await page.evaluate(() => document.body.innerText.includes('追问此段'));
+  console.log('context menu shown (right-click path):', menuShown);
+  await page.evaluate(() => {
+    const b = Array.from(document.querySelectorAll('button')).find((el) => (el.textContent || '').includes('追问此段'));
+    if (b) b.click();
+  });
+  await sleep(800);
+}
+const panelShown = await page.evaluate(() => document.body.innerText.includes('输入你的追问'));
+console.log('ask panel shown (final):', panelShown);
+await shot('13-panel');
 
 await page.evaluate(() => {
   const b = Array.from(document.querySelectorAll('button')).find((el) => (el.textContent || '').includes('追问此段'));

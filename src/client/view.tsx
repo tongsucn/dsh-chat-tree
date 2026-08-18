@@ -1,14 +1,22 @@
 /**
- * Tree view (phase 3): renders the chatTree projection as a tree of
- * question/answer nodes. Selecting a span inside an answer and right-clicking
- * opens the 追问 (follow-up) menu; the floating composer sends an anchored
- * question through chatTree.ask, and the new branch appears (pending until
- * the answer lands).
+ * Tree view: renders the chatTree projection as a tree of question/answer
+ * nodes. Entry points create an anchored follow-up (追问):
+ *
+ *  1. select a span in an answer → floating "💬 追问此段" toolbar appears
+ *  2. right-click a selection in an answer — or right-click the toolbar
+ *     itself — → floating composer (native menu is suppressed)
+ *  3. hover an answer → "💬" button (uses the current selection when it is
+ *     inside that answer, otherwise shows a hint)
+ *  4. right-click inside an answer without a selection → hint, native menu kept
+ *
+ * The floating composer sends the anchored question through chatTree.ask and
+ * the new branch appears (pending until the answer lands, streamed live).
  */
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConvViewProps } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
-import type { ChatTreeAnchor, ChatTreeAskRequest, ChatTreeAskResult, ChatTreeProjectionNode, ChatTreeProjectionView } from '../types/types.ts';
+import type { ChatTreeAskRequest, ChatTreeAskResult, ChatTreeProjectionNode, ChatTreeProjectionView } from '../types/types.ts';
+import { AskPanel, buildAnchor, contentText, type AskDraft, type Rect } from './ask.tsx';
 
 /** Business props provided by the registration inject factory. */
 export interface TreeViewInjected {
@@ -36,6 +44,15 @@ const css = {
   hint: { opacity: 0.6, fontSize: '12px' },
   tinyButton: { fontSize: '11px', padding: '2px 8px', cursor: 'pointer' },
   empty: { opacity: 0.65, padding: '24px 0' },
+  emptyGuide: {
+    marginTop: '8px',
+    padding: '10px 14px',
+    borderRadius: '8px',
+    border: '1px dashed var(--dsw-alias-border-l2, #bbb)',
+    background: 'var(--dsw-alias-bg-muted, #f6f6f6)',
+    fontSize: '12.5px',
+    lineHeight: 1.7,
+  },
   rootList: { display: 'flex', flexDirection: 'column', gap: '12px' },
   branch: {
     display: 'flex',
@@ -96,97 +113,58 @@ const css = {
     opacity: 0.9,
   },
   question: { whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const },
+  answerWrap: { position: 'relative' as const },
   answer: { whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const, fontSize: '12.5px', cursor: 'text' },
   mark: { background: 'var(--dsw-accent-soft, #ffe58f)', padding: '0 2px', borderRadius: '3px' },
   pending: { opacity: 0.6, fontStyle: 'italic' as const },
-  menu: {
+  hoverAsk: {
+    position: 'absolute' as const,
+    top: '-8px',
+    right: '0',
+    zIndex: 5,
+    fontSize: '11px',
+    padding: '2px 7px',
+    borderRadius: '999px',
+    border: '1px solid var(--dsw-alias-border-l2, #ccc)',
+    background: 'var(--dsw-alias-bg-raised, #fff)',
+    cursor: 'pointer',
+    boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
+  },
+  selToolbar: {
     position: 'fixed' as const,
     zIndex: 1000,
+    display: 'flex',
+    gap: '6px',
+    alignItems: 'center',
     background: 'var(--dsw-alias-bg-raised, #fff)',
     border: '1px solid var(--dsw-alias-border-l2, #ccc)',
-    borderRadius: '8px',
+    borderRadius: '999px',
     boxShadow: '0 4px 16px rgba(0,0,0,0.18)',
-    padding: '4px',
-    minWidth: '140px',
+    padding: '3px 6px',
   },
-  menuItem: {
-    display: 'block',
-    width: '100%',
-    textAlign: 'left' as const,
+  selButton: {
     border: 'none',
     background: 'transparent',
-    padding: '6px 10px',
-    borderRadius: '6px',
+    fontSize: '12px',
+    padding: '3px 8px',
+    borderRadius: '999px',
     cursor: 'pointer',
-    fontSize: '12.5px',
-    color: 'inherit',
+    whiteSpace: 'nowrap' as const,
   },
-  panel: {
+  tip: {
     position: 'fixed' as const,
-    zIndex: 1001,
-    width: 'min(420px, calc(100vw - 32px))',
-    background: 'var(--dsw-alias-bg-raised, #fff)',
-    border: '1px solid var(--dsw-alias-border-l2, #ccc)',
-    borderRadius: '10px',
-    boxShadow: '0 8px 28px rgba(0,0,0,0.22)',
-    padding: '10px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '8px',
-  },
-  panelQuote: {
-    margin: 0,
-    maxHeight: '72px',
-    overflowY: 'auto',
-    padding: '6px 8px',
+    zIndex: 1002,
+    background: 'var(--dsw-alias-bg-raised, #333)',
+    color: '#fff',
+    borderRadius: '6px',
+    padding: '4px 10px',
     fontSize: '11.5px',
-    opacity: 0.8,
-    background: 'var(--dsw-alias-bg-muted, #f4f4f4)',
-    borderRadius: '6px',
-    whiteSpace: 'pre-wrap' as const,
-    wordBreak: 'break-word' as const,
+    boxShadow: '0 2px 10px rgba(0,0,0,0.25)',
+    pointerEvents: 'none' as const,
   },
-  textarea: {
-    width: '100%',
-    boxSizing: 'border-box' as const,
-    minHeight: '56px',
-    resize: 'vertical' as const,
-    border: '1px solid var(--dsw-alias-border-l2, #ccc)',
-    borderRadius: '6px',
-    padding: '6px 8px',
-    fontSize: '13px',
-    fontFamily: 'inherit',
-    background: 'var(--dsw-alias-bg-input, #fff)',
-    color: 'inherit',
-  },
-  panelActions: { display: 'flex', gap: '8px', justifyContent: 'flex-end' },
-  panelError: { fontSize: '11.5px', color: '#c0392b', opacity: 0.9 },
 } satisfies Record<string, React.CSSProperties>;
 
 // ── content helpers ───────────────────────────────────────────────────────
-
-interface TextLike {
-  kind?: unknown;
-  type?: unknown;
-  text?: unknown;
-}
-
-/** Concatenated plain text of one conversation node (by seq), or null when out of window. */
-function contentText(nodes: readonly { seq: number }[], seq: number | null): string | null {
-  if (seq === null) return null;
-  const node = nodes.find((candidate) => candidate.seq === seq);
-  if (!node) return null;
-  const record = node as { content?: unknown; blocks?: unknown };
-  const blocks = Array.isArray(record.content) ? record.content : Array.isArray(record.blocks) ? record.blocks : [];
-  const parts: string[] = [];
-  for (const block of blocks as TextLike[]) {
-    if (typeof block !== 'object' || block === null) continue;
-    if (block.type === 'text' || block.kind === 'text') {
-      if (typeof block.text === 'string') parts.push(block.text);
-    }
-  }
-  return parts.length > 0 ? parts.join('\n') : null;
-}
 
 /** Plain text of the in-flight assistant output (text blocks only). */
 function partialText(partial: { blocks: readonly TextLike[] } | null): string | null {
@@ -197,6 +175,12 @@ function partialText(partial: { blocks: readonly TextLike[] } | null): string | 
     if (block.kind === 'text' && typeof block.text === 'string') parts.push(block.text);
   }
   return parts.length > 0 ? parts.join('\n') : null;
+}
+
+interface TextLike {
+  kind?: unknown;
+  type?: unknown;
+  text?: unknown;
 }
 
 function Highlighted({ text, anchor }: { text: string; anchor: string | null }): React.JSX.Element {
@@ -212,80 +196,34 @@ function Highlighted({ text, anchor }: { text: string; anchor: string | null }):
   );
 }
 
-// ── 追问 menu + floating composer ─────────────────────────────────────────
+// ── selection toolbar ─────────────────────────────────────────────────────
 
-interface AskDraft {
-  /** The node whose answer contains the selection (its parent). */
-  node: ChatTreeProjectionNode;
-  anchor: ChatTreeAnchor;
-  /** Selection rect for positioning (before the panel opens). */
-  rect: { x: number; y: number; width: number; height: number };
-}
-
-function clampRect(rect: { x: number; y: number; width: number; height: number }): { x: number; y: number } {
-  const margin = 8;
-  const x = Math.min(Math.max(margin, rect.x), window.innerWidth - 200);
-  const y = Math.min(Math.max(margin, rect.y + rect.height + 6), window.innerHeight - 120);
-  return { x, y };
-}
-
-/** Floating composer: quote + textarea + send/cancel. */
-function AskPanel({
-  draft,
-  onCancel,
-  onSubmit,
+function AskToolbar({
+  rect,
+  onClick,
+  onContextMenu,
 }: {
-  draft: AskDraft;
-  onCancel: () => void;
-  onSubmit: (question: string) => Promise<void>;
+  rect: Rect;
+  onClick: () => void;
+  onContextMenu: () => void;
 }): React.JSX.Element {
-  const [question, setQuestion] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const { x, y } = clampRect(draft.rect);
-
-  const submit = async (): Promise<void> => {
-    if (busy || question.trim().length === 0) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await onSubmit(question.trim());
-    } catch (caught) {
-      setError(String(caught));
-      setBusy(false);
-    }
-  };
-
+  const margin = 6;
+  const height = 30;
+  // Above the selection when there is room, otherwise below.
+  const above = rect.y - height - margin;
+  const x = Math.min(Math.max(8, rect.x + rect.width / 2 - 60), window.innerWidth - 140);
+  const y = above >= 8 ? above : rect.y + rect.height + margin;
   return (
-    <div style={{ ...css.panel, left: x, top: y }} onClick={(event) => event.stopPropagation()}>
-      <div style={{ fontWeight: 600, fontSize: '12px', opacity: 0.85 }}>💬 追问此段</div>
-      <blockquote style={css.panelQuote}>“{draft.anchor.text}”</blockquote>
-      <textarea
-        style={css.textarea}
-        autoFocus
-        value={question}
-        placeholder="输入你的追问…（Enter 发送，Shift+Enter 换行，Esc 取消）"
-        onChange={(event) => setQuestion(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault();
-            void submit();
-          } else if (event.key === 'Escape') {
-            onCancel();
-          }
-        }}
-      />
-      {error ? <div style={css.panelError}>{error}</div> : null}
-      <div style={css.panelActions}>
-        <button style={css.tinyButton} onClick={onCancel} disabled={busy}>取消</button>
-        <button
-          style={{ ...css.tinyButton, fontWeight: 600 }}
-          onClick={() => void submit()}
-          disabled={busy || question.trim().length === 0}
-        >
-          {busy ? '发送中…' : '发送'}
-        </button>
-      </div>
+    <div
+      style={{ ...css.selToolbar, left: x, top: y }}
+      onMouseDown={(event) => event.preventDefault()}
+      onContextMenu={(event) => {
+        // Right-clicking the toolbar is also an ask gesture — never the native menu.
+        event.preventDefault();
+        onContextMenu();
+      }}
+    >
+      <button style={{ ...css.selButton, fontWeight: 600 }} onClick={onClick}>💬 追问此段</button>
     </div>
   );
 }
@@ -297,7 +235,9 @@ function NodeCard({
   nodes,
   collapsed,
   onToggle,
-  onAsk,
+  onContextAsk,
+  onHoverAsk,
+  onAskHint,
   streamText,
   children,
 }: {
@@ -305,8 +245,9 @@ function NodeCard({
   nodes: readonly { seq: number }[];
   collapsed: ReadonlySet<string>;
   onToggle: (id: string) => void;
-  onAsk: (node: ChatTreeProjectionNode, answerText: string, selection: string, rect: AskDraft['rect']) => void;
-  /** Live text of the in-flight answer (streaming), when this node owns the running turn. */
+  onContextAsk: (node: ChatTreeProjectionNode, answerText: string, selection: string, rect: Rect) => void;
+  onHoverAsk: (node: ChatTreeProjectionNode, answerText: string, event: React.MouseEvent) => void;
+  onAskHint: (x: number, y: number, text: string) => void;
   streamText?: string | null;
   children?: React.ReactNode;
 }): React.JSX.Element {
@@ -317,21 +258,40 @@ function NodeCard({
   const isRoot = node.parentId === null;
   const isPending = node.answerSeq === null || node.answerMessageId === null;
   const answerRef = useRef<HTMLDivElement | null>(null);
+  const answerWrapRef = useRef<HTMLDivElement | null>(null);
+  const [hover, setHover] = useState(false);
 
-  const onContextMenu = (event: React.MouseEvent): void => {
-    // 追问 only on a non-empty selection inside this answer.
-    const selection = window.getSelection();
+  /**
+   * Open the composer when the current selection belongs to this answer.
+   * Returns whether the selection was usable (追问 handled).
+   */
+  const askFromSelection = (selection: Selection | null): boolean => {
     const selected = selection?.toString().trim();
-    if (!selected || selected.length === 0 || selected.length > 2000) return;
-    if (!answerRef.current?.contains(selection?.anchorNode ?? null)) return;
-    if (!answerText || !answerText.includes(selected)) return;
-    if (isPending || !node.answerMessageId) return;
-    event.preventDefault();
+    if (!selected || selected.length === 0 || selected.length > 2000) return false;
+    if (!answerRef.current?.contains(selection?.anchorNode ?? null)) return false;
+    if (!answerText || !answerText.includes(selected)) return false;
+    if (isPending || !node.answerMessageId) return false;
     const range = selection?.getRangeAt(0);
     const rect = range?.getBoundingClientRect();
-    if (!range || !rect) return;
-    const start = answerText.indexOf(selected);
-    onAsk(node, answerText, selected, { x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+    if (!range || !rect) return false;
+    onContextAsk(node, answerText, selected, { x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+    return true;
+  };
+
+  const onContextMenu = (event: React.MouseEvent): void => {
+    // A usable selection inside this answer: 追问 wins over the native menu —
+    // regardless of whether the click landed on the answer text, the hover
+    // button, or the quote area of this card.
+    if (askFromSelection(window.getSelection())) {
+      event.preventDefault();
+      return;
+    }
+    // Right-click inside the answer area without a usable selection: keep the
+    // native menu, but explain how to ask instead of failing silently.
+    const target = event.target as Node | null;
+    if (target && answerWrapRef.current?.contains(target) && !window.getSelection()?.toString().trim()) {
+      onAskHint(event.clientX - 70, event.clientY - 30, '先选中这段答复中的文字，再右键发起追问');
+    }
   };
 
   return (
@@ -352,16 +312,36 @@ function NodeCard({
           <div style={css.question}>{questionText}</div>
           {isPending ? (
             streamText ? (
-              <div style={css.answer}>
-                {streamText}
-                <span style={{ opacity: 0.5 }}>▍</span>
+              <div style={{ ...css.answerWrap, minHeight: '18px' }}>
+                <div style={css.answer} data-answer-seq={node.answerSeq ?? undefined}>
+                  {streamText}
+                  <span style={{ opacity: 0.5 }}>▍</span>
+                </div>
               </div>
             ) : (
               <div style={css.pending}>⏳ 等待答复…</div>
             )
           ) : (
-            <div style={css.answer} ref={answerRef} onContextMenu={onContextMenu}>
-              {answerText !== null ? <Highlighted text={answerText} anchor={node.anchor?.text ?? null} /> : <span style={css.pending}>（答复在历史窗口之外，加载更多历史后可查看）</span>}
+            <div
+              style={css.answerWrap}
+              ref={answerWrapRef}
+              onContextMenu={onContextMenu}
+              onMouseEnter={() => setHover(true)}
+              onMouseLeave={() => setHover(false)}
+            >
+              {hover && !isPending ? (
+                <button
+                  style={css.hoverAsk}
+                  title="追问此段（先选中要追问的文字）"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => onHoverAsk(node, answerText ?? '', event)}
+                >
+                  💬 追问
+                </button>
+              ) : null}
+              <div style={css.answer} ref={answerRef} data-answer-seq={node.answerSeq ?? undefined}>
+                {answerText !== null ? <Highlighted text={answerText} anchor={node.anchor?.text ?? null} /> : <span style={css.pending}>（答复在历史窗口之外，加载更多历史后可查看）</span>}
+              </div>
             </div>
           )}
           {children}
@@ -378,7 +358,62 @@ export function TreeView({ useSession, useProjection, ask }: TreeViewProps): Rea
   const tree = useProjection('chatTree');
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [draft, setDraft] = useState<AskDraft | null>(null);
+  const [selToolbar, setSelToolbar] = useState<{ node: ChatTreeProjectionNode; text: string; rect: Rect } | null>(null);
+  const [hint, setHint] = useState<{ x: number; y: number; text: string } | null>(null);
   const [lastResult, setLastResult] = useState<string | null>(null);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Hide the selection toolbar whenever the draft panel takes over.
+  useEffect(() => {
+    if (draft) setSelToolbar(null);
+  }, [draft]);
+
+  // Track selections inside answers: show the floating 追问 toolbar.
+  useEffect(() => {
+    const onSelectionChange = (): void => {
+      if (draft) return;
+      const selection = window.getSelection();
+      const text = selection?.toString().trim();
+      if (!text || text.length === 0 || text.length > 2000) {
+        setSelToolbar(null);
+        return;
+      }
+      const anchor = selection?.anchorNode;
+      if (!anchor) {
+        setSelToolbar(null);
+        return;
+      }
+      const el = anchor.nodeType === Node.ELEMENT_NODE ? (anchor as Element) : (anchor.parentElement ?? null);
+      const answerEl = el?.closest?.('[data-answer-seq]') ?? null;
+      if (!answerEl) {
+        setSelToolbar(null);
+        return;
+      }
+      const seq = Number(answerEl.getAttribute('data-answer-seq'));
+      const node = tree?.nodes.find((candidate) => candidate.answerSeq === seq);
+      if (!node || !node.answerMessageId) {
+        setSelToolbar(null);
+        return;
+      }
+      const range = selection?.getRangeAt(0);
+      const rect = range?.getBoundingClientRect();
+      if (!range || !rect || (rect.width === 0 && rect.height === 0)) {
+        setSelToolbar(null);
+        return;
+      }
+      setSelToolbar((current) =>
+        current && current.text === text && current.node.id === node.id ? current : { node, text, rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } },
+      );
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  }, [tree, draft]);
+
+  const showHint = (x: number, y: number, text: string): void => {
+    if (hintTimer.current) clearTimeout(hintTimer.current);
+    setHint({ x, y, text });
+    hintTimer.current = setTimeout(() => setHint(null), 2600);
+  };
 
   const toggle = (id: string): void => {
     setCollapsed((previous) => {
@@ -406,19 +441,40 @@ export function TreeView({ useSession, useProjection, ask }: TreeViewProps): Rea
     return map;
   }, [tree]);
 
-  const openAsk = (node: ChatTreeProjectionNode, _answerText: string, selection: string, rect: AskDraft['rect']): void => {
-    if (!node.answerMessageId) return;
-    const start = _answerText.indexOf(selection);
-    setDraft({
-      node,
-      anchor: {
-        messageId: node.answerMessageId,
-        start: start >= 0 ? start : 0,
-        end: start >= 0 ? start + selection.length : selection.length,
-        text: selection,
-      },
-      rect,
-    });
+  /** Open the composer for a selection inside an answer. */
+  const openAsk = (node: ChatTreeProjectionNode, answerText: string, selection: string, rect: Rect): void => {
+    const anchor = buildAnchor(node, answerText, selection);
+    if (!anchor) return;
+    setDraft({ node, anchor, rect });
+  };
+
+  const openAskFromToolbar = (): void => {
+    if (!selToolbar) return;
+    const { node, text, rect } = selToolbar;
+    // Look the answer text up again so the anchor offsets are exact.
+    const answerText = contentText(snapshot?.nodes ?? [], node.answerSeq) ?? '';
+    openAsk(node, answerText, text, rect);
+  };
+
+  const openAskFromHover = (node: ChatTreeProjectionNode, answerText: string, event: React.MouseEvent): void => {
+    const selection = window.getSelection();
+    const selected = selection?.toString().trim();
+    if (!selection) {
+      showHint(event.clientX - 60, event.clientY - 34, '先在答复中选中要追问的文字，再点这里');
+      return;
+    }
+    // A selection inside THIS answer exists — use it.
+    const anchorEl = selection.anchorNode?.nodeType === Node.ELEMENT_NODE
+      ? (selection.anchorNode as Element)
+      : (selection.anchorNode?.parentElement ?? null);
+    const inThisAnswer = !!anchorEl && Number(anchorEl.closest?.('[data-answer-seq]')?.getAttribute('data-answer-seq')) === node.answerSeq;
+    if (selected && answerText.includes(selected) && inThisAnswer) {
+      const range = selection.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      openAsk(node, answerText, selected, { x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+      return;
+    }
+    showHint(event.clientX - 60, event.clientY - 34, '先在答复中选中要追问的文字，再点这里');
   };
 
   const submitAsk = async (question: string): Promise<void> => {
@@ -429,17 +485,20 @@ export function TreeView({ useSession, useProjection, ask }: TreeViewProps): Rea
     setDraft(null);
   };
 
-  // The in-flight partial belongs to the running turn — in our sequential
-  // ask flow that is always the newest pending node.
-  const pendingNodes = (tree?.nodes ?? []).filter((node) => node.answerSeq === null);
-  const streamTargetId = pendingNodes.length > 0 ? pendingNodes[pendingNodes.length - 1].id : null;
-  const streamFor = (node: ChatTreeProjectionNode): string | null =>
-    node.id === streamTargetId ? partialText(snapshot?.partial ?? null) : null;
-
   const renderNode = (node: ChatTreeProjectionNode): React.JSX.Element => {
     const children = byParent.get(node.id) ?? [];
     return (
-      <NodeCard key={node.id} node={node} nodes={snapshot?.nodes ?? []} collapsed={collapsed} onToggle={toggle} onAsk={openAsk} streamText={streamFor(node)}>
+      <NodeCard
+        key={node.id}
+        node={node}
+        nodes={snapshot?.nodes ?? []}
+        collapsed={collapsed}
+        onToggle={toggle}
+        onContextAsk={openAsk}
+        onHoverAsk={openAskFromHover}
+        onAskHint={showHint}
+        streamText={streamFor(node)}
+      >
         {children.length > 0 ? (
           <div style={css.branch}>
             {children.map((child) => renderNode(child))}
@@ -449,13 +508,20 @@ export function TreeView({ useSession, useProjection, ask }: TreeViewProps): Rea
     );
   };
 
+  // The in-flight partial belongs to the running turn — in our sequential
+  // ask flow that is always the newest pending node.
+  const pendingNodes = (tree?.nodes ?? []).filter((node) => node.answerSeq === null);
+  const streamTargetId = pendingNodes.length > 0 ? pendingNodes[pendingNodes.length - 1].id : null;
+  const streamFor = (node: ChatTreeProjectionNode): string | null =>
+    node.id === streamTargetId ? partialText(snapshot?.partial ?? null) : null;
+
   const roots = byParent.get(null) ?? [];
 
   return (
     <div style={css.root} onClick={() => setDraft((current) => (current ? null : current))}>
       <div style={css.toolbar}>
         <strong>🌳 对话树</strong>
-        <span style={css.hint}>{tree?.nodes.length ?? 0} 个分支 · 在答复中选中文字后右键可发起追问</span>
+        <span style={css.hint}>{tree?.nodes.length ?? 0} 个分支 · 选中答复中的文字即可追问</span>
         {roots.length > 0 ? (
           <span style={{ display: 'flex', gap: '6px' }}>
             <button style={css.tinyButton} onClick={collapseAll}>全部折叠</button>
@@ -465,18 +531,25 @@ export function TreeView({ useSession, useProjection, ask }: TreeViewProps): Rea
         {lastResult ? <span style={{ fontSize: '11px', opacity: 0.8 }}>{lastResult}</span> : null}
       </div>
       {!tree || tree.nodes.length === 0 ? (
-        <div style={css.empty}>这个会话还没有树状分支。在时间线视图中直接提问会形成根分支；在树视图中对答复选中文字右键即可发起追问。</div>
+        <div style={css.empty}>
+          这个会话还没有树状分支。
+          <div style={css.emptyGuide}>
+            💡 使用方式：<br />
+            ① 在时间线（Chat）视图中直接提问 → 形成根分支<br />
+            ② 选中 AI 答复中的一段文字 → 选区旁出现 <b>💬 追问此段</b>，或直接<b>右键</b>；时间线里每条答复旁也有 <b>💬 追问</b> 按钮<br />
+            ③ 输入追问并发送 → 新分支出现在该答复下方，AI 会针对你选中的文字回答<br />
+            ④ 切到「Tree」标签页可查看整棵对话树，随时折叠回任意祖先节点
+          </div>
+        </div>
       ) : (
         <div style={css.rootList}>
           {roots.map((node) => renderNode(node))}
         </div>
       )}
-      {draft ? (
-        <AskPanel
-          draft={draft}
-          onCancel={() => setDraft(null)}
-          onSubmit={submitAsk}
-        />
+      {draft ? <AskPanel draft={draft} onCancel={() => setDraft(null)} onSubmit={submitAsk} /> : null}
+      {selToolbar && !draft ? <AskToolbar rect={selToolbar.rect} onClick={openAskFromToolbar} onContextMenu={openAskFromToolbar} /> : null}
+      {hint ? (
+        <div style={{ ...css.tip, left: Math.max(8, Math.min(hint.x, window.innerWidth - 280)), top: Math.max(8, hint.y) }}>{hint.text}</div>
       ) : null}
     </div>
   );

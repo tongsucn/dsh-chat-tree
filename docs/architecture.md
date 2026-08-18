@@ -134,12 +134,21 @@ Complete current conversation tree (rebuild your mental model from this if earli
 
 ## Client
 
-- The client face mounts the Remote contribution and registers a
-  `conversation.view` entry ("Tree" tab).
+- The client face mounts the Remote contribution and registers two entries:
+  - a `conversation.view` entry ("Tree" tab), and
+  - a `conversation.chat.assistant-actions` entry: one `💬 追问` action per
+    finalized assistant message in the Chat timeline, which also hijacks
+    right-click on selections inside that message (the message's
+    `[data-slot="conversation.chat.node"]` wrapper disambiguates which
+    message owns a selection).
 - The tree structure arrives through the `chatTree` session projection
   (always complete, independent of message-window paging); message content is
   looked up from the conversation snapshot by event seq.
-- Selection → right-click → `追问此段` → floating composer → `chatTree.ask`.
+- Entry points, all feeding the same floating composer → `chatTree.ask`:
+  - Tree tab: selection → right-click (or the floating `追问此段` toolbar,
+    including right-clicking the toolbar itself) → composer.
+  - Chat timeline: selection inside an assistant message → right-click, or
+    hover the message and click `💬 追问`.
 - Anchor offsets are normalized plain-text offsets; the view highlights the
   anchored span in the parent's answer.
 
@@ -165,8 +174,11 @@ src/
     projection.ts     chatTree session-projection unit
     schemas.ts        shared zod schemas (wire codecs + projection view)
   client/
-    index.ts          browser plugin entry (mount + view registration)
+    index.ts          browser plugin entry (mount + view/action registration)
     remote.ts         client Remote contribution + type projection
+    ask.tsx           shared floating composer + anchor/content helpers
+    view.tsx          Tree view tab (projection renderer + tree right-click)
+    timeline.tsx      per-message 追问 action + timeline right-click hijack
     view.tsx          Tree view (renderer + follow-up interaction)
 scripts/
   build.mjs           tsc (host) + esbuild (browser bundle) build
