@@ -71,7 +71,7 @@ const css = {
     position: 'fixed' as const,
     zIndex: 1001,
     width: 'min(420px, calc(100vw - 32px))',
-    background: 'var(--dsw-alias-bg-raised, #fff)',
+    background: 'var(--dsw-alias-bg-layer-1, #fff)',
     border: '1px solid var(--dsw-alias-border-l2, #ccc)',
     borderRadius: '10px',
     boxShadow: '0 8px 28px rgba(0,0,0,0.22)',
@@ -87,7 +87,7 @@ const css = {
     padding: '6px 8px',
     fontSize: '11.5px',
     opacity: 0.8,
-    background: 'var(--dsw-alias-bg-muted, #f4f4f4)',
+    background: 'var(--dsw-alias-interactive-bg-hover, #f4f4f4)',
     borderRadius: '6px',
     whiteSpace: 'pre-wrap' as const,
     wordBreak: 'break-word' as const,
@@ -102,12 +102,12 @@ const css = {
     padding: '6px 8px',
     fontSize: '13px',
     fontFamily: 'inherit',
-    background: 'var(--dsw-alias-bg-input, #fff)',
+    background: 'var(--dsw-specific-input-major, #fff)',
     color: 'inherit',
   },
   panelActions: { display: 'flex', gap: '8px', justifyContent: 'flex-end' },
-  panelError: { fontSize: '11.5px', color: '#c0392b', opacity: 0.9 },
-  tinyButton: { fontSize: '11px', padding: '2px 8px', cursor: 'pointer' },
+  panelError: { fontSize: '11.5px', color: 'var(--dsw-alias-state-error-primary, #c0392b)', opacity: 0.9 },
+  tinyButton: { fontSize: '11px', padding: '2px 8px', cursor: 'pointer', color: 'var(--dsw-alias-label-primary, #1a1a1a)' },
 } satisfies Record<string, React.CSSProperties>;
 
 export function AskPanel({
